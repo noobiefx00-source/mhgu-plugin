@@ -1,0 +1,17 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - run: cargo install cargo-mhgu-forge
+      - run: cargo forge new hello-plugin
+      - run: cd hello-plugin && cargo forge build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin
+          path: hello-plugin/*.nro

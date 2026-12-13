@@ -3,61 +3,81 @@
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use forge::log::prelude::*;
 
+const N: usize = 0x500;
 const Z: AtomicU32 = AtomicU32::new(0);
-static COUNT: [AtomicU32; 4] = [Z; 4];
-static SEEN: [AtomicU32; 4] = [Z; 4];
-static LAST: [AtomicU32; 16] = [Z; 16];
-static BUDGET: AtomicU32 = AtomicU32::new(200);
+static SNAP: [AtomicU32; N] = [Z; N];
+static NOISY: [AtomicU32; N] = [Z; N];
+static CH: [AtomicU32; N] = [Z; N];
+static FRAME: AtomicU32 = AtomicU32::new(0);
+static PLAYER: AtomicU32 = AtomicU32::new(0);
+static BUDGET: AtomicU32 = AtomicU32::new(500);
 
-fn rec(i: usize, a: u32, b: u32, c: u32, d: u32) {
-    COUNT[i].fetch_add(1, Relaxed);
-    LAST[i * 4].store(a, Relaxed);
-    LAST[i * 4 + 1].store(b, Relaxed);
-    LAST[i * 4 + 2].store(c, Relaxed);
-    LAST[i * 4 + 3].store(d, Relaxed);
-}
-
-macro_rules! probe {
-    ($name:ident, $off:literal, $idx:literal) => {
-        #[forge::hook(offset = $off)]
-        fn $name(a: u32, b: u32, c: u32, d: u32) -> u32 {
-            rec($idx, a, b, c, d);
-            original!(a, b, c, d)
+fn find_player() -> u32 {
+    unsafe {
+        let sp = forge::sys::singleton::forge_singleton_getInstanceByName(b"sPlayer\0".as_ptr()) as usize;
+        if sp < 0x10000 {
+            return 0;
         }
-    };
+        for i in 0..4usize {
+            let p = core::ptr::read_volatile((sp + 0x1c + i * 4) as *const u32) as usize;
+            if p >= 0x10000 {
+                let f = core::ptr::read_volatile((p + 0x13cc) as *const u8);
+                if f & 1 != 0 {
+                    return p as u32;
+                }
+            }
+        }
+    }
+    0
 }
-
-probe!(h0, 0x170968, 0);
-probe!(h1, 0x176ad0, 1);
-probe!(h2, 0x9dd40, 2);
-probe!(h3, 0x9d6f8, 3);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn forge_onUpdate() {
-    for i in 0..4 {
-        let n = COUNT[i].load(Relaxed);
-        if n != SEEN[i].load(Relaxed) && BUDGET.load(Relaxed) > 0 {
-            SEEN[i].store(n, Relaxed);
-            BUDGET.fetch_sub(1, Relaxed);
-            info!(
-                "[PROBE] h{} total={} a={:#x} b={:#x} c={:#x} d={:#x}",
-                i, n,
-                LAST[i * 4].load(Relaxed),
-                LAST[i * 4 + 1].load(Relaxed),
-                LAST[i * 4 + 2].load(Relaxed),
-                LAST[i * 4 + 3].load(Relaxed)
-            );
+    let p = find_player();
+    if p == 0 {
+        PLAYER.store(0, Relaxed);
+        FRAME.store(0, Relaxed);
+        return;
+    }
+    if PLAYER.load(Relaxed) != p {
+        PLAYER.store(p, Relaxed);
+        FRAME.store(0, Relaxed);
+        for i in 0..N {
+            NOISY[i].store(0, Relaxed);
+            CH[i].store(0, Relaxed);
         }
+        info!("[INSP] pemain lokal ketemu: {:#x}", p);
+    }
+    let f = FRAME.fetch_add(1, Relaxed) + 1;
+    let base = p as usize;
+    for i in 0..N {
+        let v = unsafe { core::ptr::read_volatile((base + i * 4) as *const u32) };
+        if f == 1 {
+            SNAP[i].store(v, Relaxed);
+            continue;
+        }
+        let old = SNAP[i].load(Relaxed);
+        if v == old {
+            continue;
+        }
+        SNAP[i].store(v, Relaxed);
+        if f < 360 {
+            NOISY[i].store(1, Relaxed);
+        } else if NOISY[i].load(Relaxed) == 0 {
+            let c = CH[i].fetch_add(1, Relaxed);
+            if c < 12 && BUDGET.load(Relaxed) > 0 {
+                BUDGET.fetch_sub(1, Relaxed);
+                info!("[INSP] f={} +{:#x} {:#x} -> {:#x}", f, i * 4, old, v);
+            }
+        }
+    }
+    if f == 360 {
+        info!("[INSP] siap, mulai catat perubahan");
     }
 }
 
 #[forge::entry]
 fn main() {
     let _ = forge::log::init();
-    let base = forge::mem::text_addr();
-    info!("[PROBE] mulai v3 senyap, text_addr={:#x}", base as usize);
-    forge::install_hook!(base, h0);
-    forge::install_hook!(base, h1);
-    forge::install_hook!(base, h2);
-    forge::install_hook!(base, h3);
+    info!("[INSP] pengamat pemain mulai (tanpa hook)");
 }

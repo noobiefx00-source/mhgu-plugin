@@ -10,7 +10,7 @@ static NOISY: [AtomicU32; N] = [Z; N];
 static CH: [AtomicU32; N] = [Z; N];
 static FRAME: AtomicU32 = AtomicU32::new(0);
 static PLAYER: AtomicU32 = AtomicU32::new(0);
-static BUDGET: AtomicU32 = AtomicU32::new(500);
+static BUDGET: AtomicU32 = AtomicU32::new(2000);
 
 fn find_player() -> u32 {
     unsafe {
@@ -61,7 +61,7 @@ pub extern "C" fn forge_onUpdate() {
             continue;
         }
         SNAP[i].store(v, Relaxed);
-        if f < 360 {
+        if f < 600 {
             NOISY[i].store(1, Relaxed);
         } else if NOISY[i].load(Relaxed) == 0 {
             let c = CH[i].fetch_add(1, Relaxed);
@@ -71,8 +71,11 @@ pub extern "C" fn forge_onUpdate() {
             }
         }
     }
-    if f == 360 {
+    if f == 600 {
         info!("[INSP] siap, mulai catat perubahan");
+    }
+    if f % 300 == 0 {
+        info!("[INSP] alive f={} player={:#x} budget={}", f, p, BUDGET.load(Relaxed));
     }
 }
 
